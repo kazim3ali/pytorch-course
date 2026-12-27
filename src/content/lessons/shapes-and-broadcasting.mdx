@@ -1,0 +1,123 @@
+import Broadcasting from '@/components/demos/Broadcasting'
+import ReshapeTranspose from '@/components/demos/ReshapeTranspose'
+
+Most PyTorch errors are shape errors. The fix is a habit: before running a line, say what shape you expect to come out.
+
+## Pick out parts
+
+Indexing works like NumPy. An integer removes a dimension, and a slice keeps it.
+
+```python
+import torch
+
+x = torch.arange(12).reshape(3, 4)
+print(x)
+print(x[0].shape, x[0:1].shape)
+print(x[:, 1])          # second column
+print(x[x > 8])         # boolean mask
+```
+
+```text
+tensor([[ 0,  1,  2,  3],
+        [ 4,  5,  6,  7],
+        [ 8,  9, 10, 11]])
+torch.Size([4]) torch.Size([1, 4])
+tensor([1, 5, 9])
+tensor([ 9, 10, 11])
+```
+
+## Change the shape
+
+| Call | What it does |
+| --- | --- |
+| `x.reshape(4, 3)` | New shape, same reading order. Copies only if it must. |
+| `x.view(4, 3)` | Same, but never copies. Fails if the memory layout does not allow it. |
+| `x.permute(1, 0)` | Reorders the dimensions themselves. |
+| `x.unsqueeze(0)` | Adds a dimension of size 1. |
+| `x.squeeze(0)` | Removes that dimension if its size is 1. |
+| `x.flatten(1)` | Merges everything after the first dimension. |
+
+One size can be `-1`, meaning "work it out": `x.reshape(2, -1)` gives shape `(2, 6)`.
+
+<ReshapeTranspose />
+
+Mixing these up is a quiet bug: the shape is right, no error appears, and the model trains on scrambled data. To swap dimensions, always use `permute` or `transpose`, never `reshape`.
+
+```python
+image = torch.rand(224, 224, 3)         # height, width, channels
+image = image.permute(2, 0, 1)          # channels, height, width
+batch = image.unsqueeze(0)              # add a batch dimension
+print(batch.shape)
+```
+
+```text
+torch.Size([1, 3, 224, 224])
+```
+
+## Combine different shapes
+
+Broadcasting lets PyTorch combine tensors whose shapes differ. The rule:
+
+1. Line the shapes up from the **right**.
+2. Each pair of sizes must be equal, or one of them must be 1 or missing.
+3. The 1 or missing size stretches to match.
+
+<Broadcasting />
+
+```python
+prices = torch.tensor([[10.0, 20.0, 30.0],
+                       [40.0, 50.0, 60.0]])     # (2, 3)
+discount = torch.tensor([1.0, 0.5, 0.9])        # (3,)
+print(prices * discount)
+```
+
+```text
+tensor([[10., 10., 27.],
+        [40., 25., 54.]])
+```
+
+<Note title="The classic trap">
+Subtracting a prediction of shape `(32, 1)` from a target of shape `(32,)` raises no error. It broadcasts to `(32, 32)` and your loss becomes nonsense. Make both shapes match before computing a loss.
+</Note>
+
+## Multiply matrices
+
+`@` is matrix multiplication and `*` is element by element. For `@`, the inner sizes must match and then vanish:
+
+$$
+(n \times k) \; @ \; (k \times m) \rightarrow (n \times m)
+$$
+
+```python
+batch = torch.randn(32, 10)       # 32 examples, 10 features
+weights = torch.randn(10, 4)
+print((batch @ weights).shape)
+```
+
+```text
+torch.Size([32, 4])
+```
+
+Any extra dimensions at the front are treated as a batch, and they broadcast too.
+
+<Exercise>
+### Try it
+
+You have a batch of images with shape `(8, 3, 28, 28)` and one mean per colour channel with shape `(3,)`. Subtract the right mean from each channel.
+
+<Solution>
+```python
+images = torch.rand(8, 3, 28, 28)
+means = torch.tensor([0.5, 0.4, 0.3])
+
+out = images - means.reshape(3, 1, 1)
+print(out.shape)
+```
+
+```text
+torch.Size([8, 3, 28, 28])
+```
+
+Without the reshape, the 3 would line up with the last dimension, 28, and fail.
+</Solution>
+</Exercise>

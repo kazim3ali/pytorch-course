@@ -1,0 +1,86 @@
+import { TrainingLoop } from '@/components/diagrams'
+
+PyTorch is a Python library for building and training neural networks. Underneath, it does three things, and everything else is convenience built on top of them:
+
+1. **Tensors.** Arrays of numbers, much like NumPy arrays, that can also live on a GPU.
+2. **Autograd.** A recorder that watches your maths and can work out how every input affected the result.
+3. **Building blocks.** Ready-made layers, loss functions, optimizers and data loaders.
+
+If you know basic Python (functions, loops, classes) you have what you need. The calculus is explained as it comes up.
+
+## Install it
+
+Use a virtual environment so the install does not disturb other projects.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install torch torchvision
+```
+
+On Windows, activate with `.venv\Scripts\activate` instead. That command suits a Mac or a first try on a CPU. For an NVIDIA or AMD GPU, use the selector on the [official install page](https://pytorch.org/get-started/locally/), which gives the exact command for your system and lists the supported Python versions.
+
+You can also skip installing: [Google Colab](https://colab.research.google.com/) has PyTorch ready in a browser tab.
+
+## Check that it works
+
+```python
+import torch
+
+print(torch.__version__)
+
+if torch.cuda.is_available():
+    device = "cuda"      # NVIDIA GPU, or AMD through ROCm
+elif torch.backends.mps.is_available():
+    device = "mps"       # Apple silicon GPU
+else:
+    device = "cpu"
+
+print("Using", device)
+```
+
+A CPU is enough for every lesson here. GPUs only start to matter with larger models and datasets.
+
+## Your first few lines
+
+```python
+x = torch.tensor([1.0, 2.0, 3.0])
+print(x * 2)
+print(x.mean())
+```
+
+```text
+tensor([2., 4., 6.])
+tensor(2.)
+```
+
+Notice that `x * 2` applied to every element with no loop. That is the first habit to build: describe what happens to the whole array, and let PyTorch run it in fast compiled code.
+
+## Where this is heading
+
+Training a model means repeating five steps. You will write them by hand in lesson 5, then again with PyTorch's own tools in lesson 10.
+
+<TrainingLoop />
+
+<Note title="Colours on this site">
+Blue always marks the forward pass, where values are computed. Red always marks gradients, where the model learns what to change. Diagrams and demos all follow this.
+</Note>
+
+<Exercise>
+### Try it
+
+Make a tensor holding the numbers 1 to 5 as decimals. Print the square of each, then the sum of those squares.
+
+<Solution>
+```python
+x = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0])
+print(x ** 2)
+print((x ** 2).sum())
+```
+
+```text
+tensor([ 1.,  4.,  9., 16., 25.])
+tensor(55.)
+```
+</Solution>
+</Exercise>

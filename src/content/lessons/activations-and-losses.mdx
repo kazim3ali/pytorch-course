@@ -1,0 +1,101 @@
+import Activations from '@/components/demos/Activations'
+import SoftmaxLoss from '@/components/demos/SoftmaxLoss'
+
+Two choices shape what a network can learn: the function between its layers, and the way you score its answers.
+
+## Why bends matter
+
+Stack two linear layers with nothing between them and you get another linear layer:
+
+$$
+W_2 (W_1 x) = (W_2 W_1) x
+$$
+
+However deep the stack, it can still only draw straight boundaries. An **activation function** between layers breaks that, and lets the network bend.
+
+<Activations />
+
+Start with ReLU. In transformers you will usually meet GELU or a close relative. Keep sigmoid and tanh for places that need a bounded value, such as gates.
+
+## Match the loss to the task
+
+| Task | Model output | Loss | Target |
+| --- | --- | --- | --- |
+| Predict a number | One raw value | `nn.MSELoss` | Float, same shape as the output |
+| Predict a number, with outliers | One raw value | `nn.HuberLoss` or `nn.L1Loss` | Float, same shape |
+| Pick one of C classes | C logits | `nn.CrossEntropyLoss` | Class index, `int64` |
+| Yes or no, or several labels at once | One logit per label | `nn.BCEWithLogitsLoss` | Float 0 or 1, same shape |
+
+## From scores to probabilities
+
+A classifier gives one raw score per class, called a **logit**. Softmax turns logits into probabilities that sum to 1:
+
+$$
+p_i = \frac{e^{z_i}}{\sum_j e^{z_j}}
+$$
+
+Cross-entropy then looks only at the probability given to the true class: $L = -\ln p_{\text{true}}$.
+
+<SoftmaxLoss />
+
+Being unsure costs a little. Being confident and wrong costs a lot.
+
+```python
+import torch
+from torch import nn
+
+logits = torch.tensor([[2.0, 1.0, -1.0]])     # (batch, classes)
+target = torch.tensor([0])                    # (batch,)
+
+loss = nn.CrossEntropyLoss()(logits, target)
+print(round(loss.item(), 3))
+
+by_hand = -torch.log(torch.softmax(logits, dim=1)[0, 0])
+print(round(by_hand.item(), 3))
+```
+
+```text
+0.349
+0.349
+```
+
+<Note title="Do not apply softmax first">
+`nn.CrossEntropyLoss` applies log-softmax itself. If your model also ends in softmax, it is applied twice: training still runs, but slowly and badly. Return raw logits, and use softmax only when you want to show probabilities.
+</Note>
+
+A useful check: an untrained classifier with 10 classes guesses evenly, so its first loss should be near $\ln 10 \approx 2.30$. A much larger value hints at a mistake in the inputs or the setup.
+
+## Binary problems
+
+```python
+logits = torch.tensor([1.2, -0.8, 0.3])
+labels = torch.tensor([1.0, 0.0, 1.0])        # floats, not integers
+
+loss = nn.BCEWithLogitsLoss()(logits, labels)
+predicted = torch.sigmoid(logits) > 0.5       # the same as logits > 0
+print(predicted)
+```
+
+```text
+tensor([ True, False,  True])
+```
+
+<Exercise>
+### Try it
+
+A photo can contain a cat, a dog, both, or neither. Which loss fits, and what shape should the target have for a batch of 16?
+
+<Solution>
+The labels are independent, so use `nn.BCEWithLogitsLoss` with logits and targets of shape `(16, 2)`. Softmax would force the two to compete.
+
+```python
+logits = torch.randn(16, 2)
+target = torch.randint(0, 2, (16, 2)).float()
+print(nn.BCEWithLogitsLoss()(logits, target).shape)
+```
+
+```text
+torch.Size([])
+```
+</Solution>
+</Exercise>

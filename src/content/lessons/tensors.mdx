@@ -1,0 +1,125 @@
+import { TensorRanks } from '@/components/diagrams'
+
+A tensor is a grid of numbers of one type. Images, sentences, model weights and predictions are all tensors by the time PyTorch sees them, so being comfortable here pays off in every later lesson.
+
+<TensorRanks />
+
+## Create one
+
+```python
+import torch
+
+a = torch.tensor([[1, 2, 3], [4, 5, 6]])   # from Python lists
+z = torch.zeros(2, 3)                      # all zeros
+r = torch.rand(2, 3)                       # uniform between 0 and 1
+n = torch.randn(2, 3)                      # normal, mean 0, spread 1
+s = torch.arange(0, 10, 2)                 # 0, 2, 4, 6, 8
+like = torch.zeros_like(r)                 # same shape, dtype and device as r
+
+print(a)
+```
+
+```text
+tensor([[1, 2, 3],
+        [4, 5, 6]])
+```
+
+Random tensors differ on every run. Call `torch.manual_seed(0)` first when you want the same numbers again.
+
+## Three things to check
+
+When something breaks, print these before anything else.
+
+```python
+print(r.shape)
+print(r.dtype)
+print(r.device)
+```
+
+```text
+torch.Size([2, 3])
+torch.float32
+cpu
+```
+
+**Shape** is the size of each dimension. For a batch of 32 colour photos at 224 by 224 pixels, it is `(32, 3, 224, 224)`: batch, channels, height, width.
+
+**Dtype** is the kind of number.
+
+| Dtype | Used for |
+| --- | --- |
+| `torch.float32` | Weights and most inputs. The default for decimals. |
+| `torch.int64` | Class labels and token ids. The default for whole numbers. |
+| `torch.bool` | Masks |
+| `torch.bfloat16` | Mixed precision training |
+
+**Device** is where the numbers live. Two tensors must share a device before you can combine them.
+
+```python
+labels = torch.tensor([0, 2, 1])
+print(labels.dtype)
+print(labels.float().dtype)
+print(torch.tensor([1, 2]) / 2)
+```
+
+```text
+torch.int64
+torch.float32
+tensor([0.5000, 1.0000])
+```
+
+## Reduce a dimension
+
+Reductions such as `sum`, `mean` and `max` take a `dim`. That dimension is the one that **disappears**.
+
+```python
+x = torch.tensor([[1.0, 2.0, 3.0],
+                  [4.0, 5.0, 6.0]])
+
+print(x.sum(dim=0))                 # collapse the 2 rows
+print(x.sum(dim=1))                 # collapse the 3 columns
+print(x.sum(dim=1, keepdim=True).shape)
+```
+
+```text
+tensor([5., 7., 9.])
+tensor([ 6., 15.])
+torch.Size([2, 1])
+```
+
+## Move to and from NumPy
+
+```python
+import numpy as np
+
+arr = np.ones(3)
+shared = torch.from_numpy(arr)
+arr[0] = 99
+print(shared)
+```
+
+```text
+tensor([99.,  1.,  1.], dtype=torch.float64)
+```
+
+<Note title="Shared memory">
+`torch.from_numpy` and `.numpy()` do not copy on the CPU, so changing one side changes the other. Use `torch.tensor(arr)` when you want an independent copy. Also note the dtype: NumPy decimals default to float64, while PyTorch layers expect float32. Convert with `.float()`.
+</Note>
+
+To get a plain Python number out of a one-element tensor, call `.item()`.
+
+<Exercise>
+### Try it
+
+Create a 4 by 5 tensor of random normal values. Find the mean of each row, then subtract it so that every row averages zero. Which argument makes the subtraction line up?
+
+<Solution>
+```python
+x = torch.randn(4, 5)
+centred = x - x.mean(dim=1, keepdim=True)
+print(centred.mean(dim=1))      # all very close to 0
+```
+
+`keepdim=True` leaves the means with shape `(4, 1)` instead of `(4,)`, so each row gets its own mean. The next lesson explains why.
+</Solution>
+</Exercise>

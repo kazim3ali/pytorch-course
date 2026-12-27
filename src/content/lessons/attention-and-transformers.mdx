@@ -1,0 +1,161 @@
+import AttentionMap from '@/components/demos/AttentionMap'
+import { TransformerBlock } from '@/components/diagrams'
+
+In "The cat slept because it was tired", what does "it" refer to? To answer, a model must connect words that sit far apart. **Attention** lets every word look directly at every other word and take what it needs.
+
+## See it happen
+
+<AttentionMap />
+
+## Queries, keys and values
+
+Each token produces three vectors:
+
+- a **query**: what am I looking for?
+- a **key**: what do I offer?
+- a **value**: what do I pass on if chosen?
+
+Compare each query with every key, turn the scores into weights with softmax, and take the weighted average of the values:
+
+$$
+\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d}}\right) V
+$$
+
+Why divide by $\sqrt{d}$? Dot products of long vectors are large, and large inputs push softmax towards all or nothing, where its gradient almost disappears. Turn the scaling off in the demo to see the weights sharpen.
+
+```python
+import math
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+def attention(q, k, v, causal=False):
+    scores = q @ k.transpose(-2, -1) / math.sqrt(q.size(-1))
+    if causal:
+        T = scores.size(-1)
+        future = torch.ones(T, T, dtype=torch.bool, device=q.device).triu(1)
+        scores = scores.masked_fill(future, float("-inf"))
+    return scores.softmax(dim=-1) @ v
+
+x = torch.randn(2, 5, 16)      # batch, time, dim
+ours = attention(x, x, x, causal=True)
+builtin = F.scaled_dot_product_attention(x, x, x, is_causal=True)
+print(torch.allclose(ours, builtin, atol=1e-5))
+```
+
+```text
+True
+```
+
+Use the built-in version in real code. It picks a fast, memory-saving implementation when one is available.
+
+## The causal mask
+
+A text generator predicts the next token, so it must not see it during training. The mask sets the scores of later positions to $-\infty$, and softmax turns those into exactly 0. Models that read a whole text at once, such as classifiers, do not need it.
+
+## Several heads
+
+One set of weights can follow only one kind of relationship at a time. **Multi-head attention** splits the vector into parts and runs attention on each separately.
+
+```python
+class SelfAttention(nn.Module):
+    def __init__(self, dim, heads):
+        super().__init__()
+        assert dim % heads == 0
+        self.heads = heads
+        self.qkv = nn.Linear(dim, 3 * dim)
+        self.out = nn.Linear(dim, dim)
+
+    def forward(self, x):
+        B, T, D = x.shape
+        q, k, v = self.qkv(x).chunk(3, dim=-1)
+        # (B, T, D) -> (B, heads, T, D / heads)
+        q, k, v = (t.view(B, T, self.heads, -1).transpose(1, 2) for t in (q, k, v))
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        return self.out(y.transpose(1, 2).reshape(B, T, D))
+```
+
+## The transformer block
+
+Attention moves information **between** tokens. A small feed-forward network then processes **each** token alone.
+
+<TransformerBlock />
+
+```python
+class Block(nn.Module):
+    def __init__(self, dim, heads):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(dim)
+        self.attn = SelfAttention(dim, heads)
+        self.norm2 = nn.LayerNorm(dim)
+        self.ff = nn.Sequential(
+            nn.Linear(dim, 4 * dim), nn.GELU(), nn.Linear(4 * dim, dim)
+        )
+
+    def forward(self, x):
+        x = x + self.attn(self.norm1(x))
+        x = x + self.ff(self.norm2(x))
+        return x
+```
+
+## A tiny language model
+
+Attention on its own ignores order, so we add a learned vector for each position.
+
+```python
+class TinyGPT(nn.Module):
+    def __init__(self, vocab, dim=64, heads=4, layers=2, context=32):
+        super().__init__()
+        self.tokens = nn.Embedding(vocab, dim)
+        self.positions = nn.Embedding(context, dim)
+        self.blocks = nn.Sequential(*[Block(dim, heads) for _ in range(layers)])
+        self.norm = nn.LayerNorm(dim)
+        self.head = nn.Linear(dim, vocab)
+
+    def forward(self, ids):
+        pos = torch.arange(ids.size(1), device=ids.device)
+        x = self.tokens(ids) + self.positions(pos)
+        return self.head(self.norm(self.blocks(x)))
+
+model = TinyGPT(vocab=65)
+ids = torch.randint(0, 65, (8, 33))
+inputs, targets = ids[:, :-1], ids[:, 1:]      # shift by one
+
+logits = model(inputs)
+loss = F.cross_entropy(logits.flatten(0, 1), targets.flatten())
+print(logits.shape)
+```
+
+```text
+torch.Size([8, 32, 65])
+```
+
+Every position predicts the token that follows it, so one sequence of 32 gives 32 training examples. Large language models follow the same outline, with far more layers, wider vectors and more data.
+
+<Note title="Cost">
+Attention compares every pair of tokens, so doubling the length makes about four times as many comparisons.
+</Note>
+
+<Exercise>
+### Try it
+
+Write a function that extends a prompt by sampling one token at a time from `model`. Remember that the context is limited to 32 tokens.
+
+<Solution>
+```python
+@torch.inference_mode()
+def generate(model, ids, steps, context=32):
+    for _ in range(steps):
+        logits = model(ids[:, -context:])[:, -1]       # last position only
+        probs = logits.softmax(dim=-1)
+        ids = torch.cat([ids, torch.multinomial(probs, 1)], dim=1)
+    return ids
+
+print(generate(model, torch.zeros(1, 1, dtype=torch.long), steps=40).shape)
+```
+
+```text
+torch.Size([1, 41])
+```
+</Solution>
+</Exercise>

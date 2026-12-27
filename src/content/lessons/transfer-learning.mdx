@@ -1,0 +1,102 @@
+import { Flow } from '@/components/diagrams'
+
+A network trained on over a million photos has already learned edges, textures and object parts. **Transfer learning** reuses that knowledge, so a few hundred of your own images can be enough.
+
+<Flow
+  caption="Keep the trained backbone and replace the head. In the first stage only the head learns."
+  steps={[
+    { name: 'Your image', shape: '(3, 224, 224)' },
+    { name: 'Backbone', note: 'trained on ImageNet, frozen', shape: '(512,)', tone: 'quiet' },
+    { name: 'New head', note: 'trained on your data', shape: '(5,)', tone: 'back' },
+  ]}
+/>
+
+## Load, freeze, replace
+
+```python norun
+import torch
+from torch import nn
+from torchvision import models
+
+weights = models.ResNet18_Weights.DEFAULT
+model = models.resnet18(weights=weights)
+
+for p in model.parameters():
+    p.requires_grad = False                       # freeze everything
+
+model.fc = nn.Linear(model.fc.in_features, 5)     # new layer, trainable by default
+
+trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(trainable)
+```
+
+```text
+2565
+```
+
+Only 2,565 of about 11 million parameters will train: $512 \times 5 + 5$.
+
+## Use the matching preprocessing
+
+The backbone expects images prepared exactly as they were during its own training. The weights carry that recipe with them:
+
+```python norun
+from torchvision import datasets
+
+preprocess = weights.transforms()
+train_data = datasets.ImageFolder("photos/train", transform=preprocess)
+print(train_data.classes)
+```
+
+`ImageFolder` expects one folder per class, such as `photos/train/daisy/001.jpg`, and names the classes after the folders.
+
+<Note title="A common reason for poor results">
+Wrong normalisation raises no error. If transfer learning performs far below what you expect, check the preprocessing first.
+</Note>
+
+## Train in two stages
+
+**Stage 1: the head only.** The new layer starts random, and its large early gradients would damage the backbone if it were not frozen.
+
+```python norun
+optimizer = torch.optim.AdamW(model.fc.parameters(), lr=1e-3)
+# run the usual training loop for a few epochs
+```
+
+**Stage 2: fine-tune.** Unfreeze the last block and train it gently. Give the older layers a much smaller learning rate than the head.
+
+```python norun
+for p in model.layer4.parameters():
+    p.requires_grad = True
+
+optimizer = torch.optim.AdamW([
+    {"params": model.layer4.parameters(), "lr": 1e-5},
+    {"params": model.fc.parameters(), "lr": 1e-4},
+])
+```
+
+Frozen batch norm layers still update their running averages in training mode. With a small dataset, keep them in evaluation mode:
+
+```python norun
+model.train()
+for m in model.modules():
+    if isinstance(m, nn.BatchNorm2d):
+        m.eval()
+```
+
+## How much to unfreeze
+
+| Your data | Similar to ImageNet photos | Very different, such as X-rays |
+| --- | --- | --- |
+| Small | Head only | Head plus the last block, with strong augmentation |
+| Large | Fine-tune everything gently | Fine-tune everything, or train from scratch and compare |
+
+<Exercise>
+### Try it
+
+After stage 1 you reach 88% on both training and validation data. Which stage 2 settings would you try first?
+
+<Solution>
+The scores match, so there is room to fit more. Unfreeze `layer4`, use about 1e-5 for it and 1e-4 for the head, and watch the validation loss. If it improves, unfreeze `layer3` as well. If validation starts to fall behind, stop and add augmentation.
+</Solution>
+</Exercise>

@@ -1,0 +1,108 @@
+import GradientGraph from '@/components/demos/GradientGraph'
+
+To improve a model you need to know how the loss would change if you nudged each weight. That number is the **gradient**. With millions of weights you cannot work it out by hand, so PyTorch does it for you.
+
+## Record, then trace back
+
+Mark a tensor with `requires_grad=True` and PyTorch records every operation it takes part in. Calling `.backward()` on the result walks that record in reverse.
+
+```python
+import torch
+
+x = torch.tensor(2.0)
+target = torch.tensor(1.0)
+w = torch.tensor(1.5, requires_grad=True)
+b = torch.tensor(-0.5, requires_grad=True)
+
+prediction = w * x + b
+loss = (prediction - target) ** 2
+loss.backward()
+
+print(loss.item(), w.grad.item(), b.grad.item())
+```
+
+```text
+2.25 6.0 3.0
+```
+
+A gradient of 6 for `w` means that raising `w` slightly raises the loss about six times as much. So `w` should go down.
+
+Here is the same calculation, one operation at a time.
+
+<GradientGraph />
+
+## The rule behind it
+
+Each operation only needs to know its own slope. The chain rule multiplies them along the path:
+
+$$
+\frac{\partial L}{\partial w} = \frac{\partial L}{\partial e} \cdot \frac{\partial e}{\partial p} \cdot \frac{\partial p}{\partial u} \cdot \frac{\partial u}{\partial w} = 2e \cdot 1 \cdot 1 \cdot x
+$$
+
+With $e = 1.5$ and $x = 2$ that gives 6, matching PyTorch.
+
+## Gradients add up
+
+Each call to `.backward()` **adds** to `.grad`. It does not replace it.
+
+```python
+w = torch.tensor(3.0, requires_grad=True)
+
+for _ in range(3):
+    (w ** 2).backward()
+    print(w.grad)
+```
+
+```text
+tensor(6.)
+tensor(12.)
+tensor(18.)
+```
+
+This is useful when you want to combine several small batches, but in an ordinary loop it is a bug. That is why training code clears gradients on every step.
+
+## Turn recording off
+
+Recording costs memory. Skip it when you only want predictions.
+
+```python
+model_weight = torch.randn(3, requires_grad=True)
+
+with torch.no_grad():
+    y = model_weight * 2
+print(y.requires_grad)
+
+d = model_weight.detach()      # same values, cut off from the graph
+print(d.requires_grad)
+```
+
+```text
+False
+False
+```
+
+`torch.inference_mode()` goes further and is a little faster. Use it when the results will never be part of a gradient calculation.
+
+<Note title="Common errors">
+"element 0 of tensors does not require grad" means nothing in the calculation was marked for recording, or you detached it. "Trying to backward through the graph a second time" means the record was already freed: run the forward pass again first.
+</Note>
+
+<Exercise>
+### Try it
+
+For $f(x) = x^3 - 4x$, find the slope at $x = 2$ by hand. Then check it with autograd.
+
+<Solution>
+By hand, $f'(x) = 3x^2 - 4$, so $f'(2) = 8$.
+
+```python
+x = torch.tensor(2.0, requires_grad=True)
+(x ** 3 - 4 * x).backward()
+print(x.grad)
+```
+
+```text
+tensor(8.)
+```
+</Solution>
+</Exercise>

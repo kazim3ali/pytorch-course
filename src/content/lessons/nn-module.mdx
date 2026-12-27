@@ -1,0 +1,131 @@
+import { Network } from '@/components/diagrams'
+
+Handling two parameters by hand was fine. A real model has thousands to billions, so PyTorch groups them into **modules**. A module holds parameters and knows how to turn an input into an output.
+
+## One layer
+
+`nn.Linear(in, out)` is last lesson's `w * x + b`, for many inputs and outputs at once:
+
+$$
+Y = X W^{\top} + b
+$$
+
+```python
+import torch
+from torch import nn
+
+layer = nn.Linear(3, 4)
+x = torch.randn(8, 3)            # 8 examples, 3 features each
+
+print(layer(x).shape)
+print(layer.weight.shape, layer.bias.shape)
+```
+
+```text
+torch.Size([8, 4])
+torch.Size([4, 3]) torch.Size([4])
+```
+
+Layers work on the last dimension and leave the batch dimension alone.
+
+## A whole model
+
+<Network />
+
+Subclass `nn.Module`. Create the layers in `__init__` and use them in `forward`.
+
+```python
+class Classifier(nn.Module):
+    def __init__(self, inputs, hidden, classes):
+        super().__init__()
+        self.hidden = nn.Linear(inputs, hidden)
+        self.output = nn.Linear(hidden, classes)
+
+    def forward(self, x):
+        x = torch.relu(self.hidden(x))
+        return self.output(x)
+
+model = Classifier(784, 128, 10)
+print(model(torch.randn(32, 784)).shape)
+```
+
+```text
+torch.Size([32, 10])
+```
+
+Call `model(x)`, not `model.forward(x)`. The first form also runs any hooks attached to the model.
+
+When data simply passes through layers in order, `nn.Sequential` says the same thing in less code:
+
+```python
+model = nn.Sequential(
+    nn.Flatten(),
+    nn.Linear(784, 128),
+    nn.ReLU(),
+    nn.Linear(128, 10),
+)
+```
+
+## Look inside
+
+```python
+for name, p in model.named_parameters():
+    print(name, tuple(p.shape))
+
+print(sum(p.numel() for p in model.parameters()))
+```
+
+```text
+1.weight (128, 784)
+1.bias (128,)
+3.weight (10, 128)
+3.bias (10,)
+101770
+```
+
+Check the total by hand once: $784 \times 128 + 128 + 128 \times 10 + 10 = 101{,}770$.
+
+<Note title="Layers that never train">
+Assigning a layer to `self` is what registers it. Layers kept in a plain Python list are invisible to `model.parameters()`, so the optimizer never updates them and no error appears. Use `nn.ModuleList` for a list of layers.
+</Note>
+
+```python
+class Broken(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = [nn.Linear(4, 4) for _ in range(3)]
+
+class Fixed(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.ModuleList(nn.Linear(4, 4) for _ in range(3))
+
+print(len(list(Broken().parameters())), len(list(Fixed().parameters())))
+```
+
+```text
+0 6
+```
+
+<Exercise>
+### Try it
+
+Build a model that takes 20 features, has two hidden layers of 64 units with ReLU, and gives one number. Predict its parameter count before you print it.
+
+<Solution>
+```python
+model = nn.Sequential(
+    nn.Linear(20, 64), nn.ReLU(),
+    nn.Linear(64, 64), nn.ReLU(),
+    nn.Linear(64, 1),
+)
+print(sum(p.numel() for p in model.parameters()))
+```
+
+```text
+5569
+```
+
+That is $(20 \times 64 + 64) + (64 \times 64 + 64) + (64 + 1) = 1344 + 4160 + 65$.
+</Solution>
+</Exercise>

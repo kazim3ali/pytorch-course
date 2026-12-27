@@ -1,0 +1,122 @@
+import { Flow } from '@/components/diagrams'
+
+Neural networks often fail quietly. A bug can leave you with a model that runs, trains, and is simply worse than it should be. A fixed routine finds most problems in minutes.
+
+<Flow
+  caption="Work through the stages in order. Each rules out a whole group of causes."
+  steps={[
+    { name: 'Check shapes', note: 'one batch, forward only' },
+    { name: 'Check first loss', note: 'near ln(classes)?' },
+    { name: 'Overfit one batch', note: 'loss near zero?' },
+    { name: 'Check gradients', note: 'finite, not zero?' },
+    { name: 'Full run', note: 'watch both losses' },
+  ]}
+/>
+
+## Read the error
+
+| Message contains | Meaning | Fix |
+| --- | --- | --- |
+| `mat1 and mat2 shapes cannot be multiplied` | The input's last size differs from the layer's `in_features` | Print the shape just before that layer |
+| `Expected all tensors to be on the same device` | A tensor was left on the CPU | Move the inputs and any tensors made in `forward` |
+| `expected scalar type Long` | Class labels are floats | `y = y.long()` |
+| `Trying to backward through the graph a second time` | The graph was already used and freed | Run the forward pass again, or detach carried-over state |
+| `CUDA error: device-side assert triggered` | Often a class index out of range | Run on the CPU for a clearer message |
+
+## Overfit one batch
+
+This is the most useful test there is. Take a single batch and train on it repeatedly. A working setup should memorise it.
+
+```python
+import torch
+from torch import nn
+
+torch.manual_seed(0)
+model = nn.Sequential(nn.Linear(20, 64), nn.ReLU(), nn.Linear(64, 3))
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+x, y = torch.randn(16, 20), torch.randint(0, 3, (16,))
+
+for step in range(200):
+    loss = nn.functional.cross_entropy(model(x), y)
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+
+print(loss.item() < 0.01)
+```
+
+```text
+True
+```
+
+If the loss will not go near zero, the problem is in the code, not the data. Usual suspects: a missing `zero_grad()`, softmax before cross-entropy, a layer that was never registered, or an optimizer built from a different model.
+
+## Look at the gradients
+
+```python
+def gradient_report(model):
+    for name, p in model.named_parameters():
+        if p.grad is None:
+            print(f"{name:12} no gradient")
+        else:
+            print(f"{name:12} norm {p.grad.norm().item():.2e}")
+
+gradient_report(model)
+```
+
+- **No gradient**: the parameter is frozen, or it was never used in the forward pass.
+- **Exactly zero**: dead ReLUs, or a detached branch.
+- **Huge or growing**: exploding gradients. Lower the learning rate or clip them.
+
+## When the loss becomes NaN
+
+Common causes, most likely first:
+
+1. The learning rate is too high. Divide it by 10.
+2. `log(0)` or division by zero. Add a small number, or use the `WithLogits` losses.
+3. NaN is already in the data. Check with `torch.isfinite(x).all()`.
+4. `float16` without a gradient scaler.
+
+Let PyTorch point to the operation responsible:
+
+```python
+with torch.autograd.detect_anomaly():
+    x = torch.tensor([0.0], requires_grad=True)
+    try:
+        (torch.sqrt(x) * 0).sum().backward()
+    except RuntimeError as e:
+        print("nan" in str(e))
+```
+
+```text
+True
+```
+
+It slows training a lot, so switch it off again afterwards.
+
+## Mistakes that raise no error
+
+- Forgetting `model.eval()` during validation.
+- Predictions of shape `(N, 1)` against targets of shape `(N,)`.
+- Shuffling the inputs but not the labels.
+- Normalising training and validation data differently.
+- Changing several things at once, so you cannot tell which one helped.
+
+<Exercise>
+### Try it
+
+This loop runs without errors but trains poorly. Find two bugs.
+
+```python norun
+for x, y in loader:
+    probs = torch.softmax(model(x), dim=1)
+    loss = nn.CrossEntropyLoss()(probs, y)
+    loss.backward()
+    optimizer.step()
+```
+
+<Solution>
+1. Softmax is applied before `CrossEntropyLoss`, which already includes it. Pass the logits.
+2. Gradients are never cleared, so they pile up across batches. Add `optimizer.zero_grad()` before `backward()`.
+</Solution>
+</Exercise>

@@ -1,0 +1,165 @@
+import { Flow } from '@/components/diagrams'
+
+A trained model is useful only if you can load it again, and usually somewhere other than your notebook.
+
+## Save the weights
+
+Save the `state_dict`, a dictionary from parameter names to tensors, rather than the model object.
+
+```python
+import torch
+from torch import nn
+
+def build():
+    return nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Linear(16, 3))
+
+model = build()
+torch.save(model.state_dict(), "model.pt")
+
+restored = build()
+restored.load_state_dict(torch.load("model.pt", map_location="cpu"))
+restored.eval()
+
+x = torch.randn(2, 4)
+print(torch.equal(model(x), restored(x)))
+```
+
+```text
+True
+```
+
+`map_location="cpu"` lets you load weights saved on a GPU on a machine without one.
+
+<Note title="Only load files you trust">
+Older checkpoint files can run code when opened. `torch.load` now defaults to `weights_only=True`, which accepts only tensors and simple types. Do not turn that off for a file from someone else. The `safetensors` format avoids the problem entirely.
+</Note>
+
+## Resume training
+
+To continue where you stopped, save the optimizer too. Adam keeps running averages for every weight, and losing them causes a jump in the loss.
+
+```python
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+
+torch.save({
+    "epoch": 12,
+    "model": model.state_dict(),
+    "optimizer": optimizer.state_dict(),
+}, "checkpoint.pt")
+
+ckpt = torch.load("checkpoint.pt", map_location="cpu")
+model.load_state_dict(ckpt["model"])
+optimizer.load_state_dict(ckpt["optimizer"])
+first_epoch = ckpt["epoch"] + 1
+print(first_epoch)
+```
+
+```text
+13
+```
+
+## Choose a way to ship it
+
+<Flow
+  caption="From training code to a prediction someone else can use."
+  steps={[
+    { name: 'Train', note: 'keep the best checkpoint' },
+    { name: 'Export', note: 'fix the computation' },
+    { name: 'Test', note: 'same outputs as before?' },
+    { name: 'Serve', note: 'API, phone or browser', tone: 'fwd' },
+  ]}
+/>
+
+| Goal | Use |
+| --- | --- |
+| Python web service | Plain PyTorch behind an API |
+| Run without your Python code | `torch.export` |
+| Other languages, browsers, varied hardware | ONNX with ONNX Runtime |
+| Phones and small devices | ExecuTorch |
+
+Older tutorials use TorchScript (`torch.jit`). It is deprecated, so choose `torch.export` for new work.
+
+## Export
+
+`torch.export` traces the model into a self-contained graph. Mark the dimensions that may vary, usually the batch.
+
+```python
+batch = torch.export.Dim("batch")
+example = torch.randn(2, 4)
+
+program = torch.export.export(model.eval(), (example,), dynamic_shapes=({0: batch},))
+torch.export.save(program, "model.pt2")
+
+loaded = torch.export.load("model.pt2").module()
+print(loaded(torch.randn(7, 4)).shape)
+```
+
+```text
+torch.Size([7, 3])
+```
+
+For ONNX, first install the extra packages with `pip install onnx onnxscript onnxruntime`.
+
+```python norun
+import onnxruntime as ort
+
+torch.onnx.export(model, (example,), "model.onnx", dynamic_shapes=({0: batch},))
+
+session = ort.InferenceSession("model.onnx")
+name = session.get_inputs()[0].name
+result = session.run(None, {name: example.numpy()})[0]
+```
+
+Always compare the exported model with the original on real inputs. Small differences, around 1e-5, are normal rounding.
+
+## Serve it
+
+A small web service with FastAPI (`pip install "fastapi[standard]"`):
+
+```python norun
+# app.py: start it with "fastapi run app.py"
+import torch
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+from model import build
+
+app = FastAPI()
+model = build()
+model.load_state_dict(torch.load("model.pt", map_location="cpu"))
+model.eval()
+
+class Input(BaseModel):
+    features: list[float] = Field(min_length=4, max_length=4)
+
+@app.post("/predict")
+def predict(data: Input):
+    with torch.inference_mode():
+        logits = model(torch.tensor([data.features]))
+        probs = logits.softmax(dim=1)[0]
+    return {"class": int(probs.argmax()), "confidence": float(probs.max())}
+```
+
+Load the model once at start-up, not on every request. Check the input before it reaches the model.
+
+## Before you release
+
+- `model.eval()` is called, and the outputs match your notebook.
+- Preprocessing is the same code in training and in production.
+- The checkpoint is stored with its settings, data version and scores.
+- You have measured response time on the real hardware.
+- You log inputs and predictions, within your privacy rules, so you notice when the data starts to change.
+
+<Exercise>
+### Try it
+
+You load a checkpoint and get "Missing key(s) in state_dict". What does it mean, and is `strict=False` a good fix?
+
+<Solution>
+The model you built has parameters that the file does not. Usually the architecture has changed or the names differ. `strict=False` silences the error but leaves those layers with random weights, so it is right only when you mean it, for example when you replaced the head. Otherwise, build the model exactly as it was when you saved it.
+</Solution>
+</Exercise>
+
+## You finished the course
+
+Pick a small problem you care about, collect data for it, and go through the whole path once: load, train, check, save. That will teach you more than another tutorial.

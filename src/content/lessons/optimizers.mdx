@@ -1,0 +1,94 @@
+import OptimizerRace from '@/components/demos/OptimizerRace'
+
+An optimizer takes the gradients and decides how to move the weights. In code it replaces steps 4 and 5 of the loop you wrote by hand.
+
+```python
+import torch
+from torch import nn
+
+model = nn.Linear(10, 1)
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+
+x, y = torch.randn(64, 10), torch.randn(64, 1)
+
+loss = nn.functional.mse_loss(model(x), y)
+optimizer.zero_grad()      # clear old gradients
+loss.backward()            # compute new ones
+optimizer.step()           # update the weights
+```
+
+Clearing just before `backward()` or just after `step()` both work. What matters is that it happens once per step.
+
+## Three ways downhill
+
+<OptimizerRace />
+
+**SGD** moves straight down the slope. In a narrow valley it bounces between the walls while creeping along the floor.
+
+**Momentum** keeps a running sum of past gradients. Bounces cancel out, and steady progress builds up speed:
+
+$$
+v \leftarrow \mu v + g \qquad w \leftarrow w - \eta v
+$$
+
+**Adam** also tracks how large each weight's gradients usually are, and divides by that. Every weight gets its own effective step size, which makes Adam forgiving when gradients vary a lot in scale.
+
+No optimizer wins everywhere. In the demo, try a rate of 0.18 or more and watch plain SGD fail while Adam carries on.
+
+## What to use
+
+| Situation | Start with |
+| --- | --- |
+| Almost anything | `AdamW(lr=1e-3, weight_decay=0.01)` |
+| Fine-tuning a trained model | `AdamW(lr=2e-5)` |
+| Image networks with time to tune | `SGD(lr=0.1, momentum=0.9)` with a schedule |
+
+AdamW is Adam with weight decay applied separately from the gradient, which makes the decay behave as intended.
+
+<Note title="Finding a learning rate">
+If you tune only one setting, tune this one. Try 1e-4, 1e-3 and 1e-2 for a few hundred steps each. Pick the largest rate at which the loss still falls smoothly.
+</Note>
+
+## Change the rate over time
+
+Large steps help early and small steps help late. A scheduler makes the change for you.
+
+```python
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=10)
+
+for epoch in range(10):
+    # for each batch: forward, backward, optimizer.step()
+    optimizer.step()
+    scheduler.step()
+
+print(f"{scheduler.get_last_lr()[0]:.6f}")
+```
+
+```text
+0.000000
+```
+
+Call `scheduler.step()` after `optimizer.step()`. Check whether your scheduler counts epochs or batches: `OneCycleLR`, for example, must be stepped after every batch.
+
+<Exercise>
+### Try it
+
+Give the bias of `model` no weight decay while its weight keeps a decay of 0.01.
+
+<Solution>
+Pass a list of parameter groups. Each can override the defaults.
+
+```python
+optimizer = torch.optim.AdamW([
+    {"params": [model.weight], "weight_decay": 0.01},
+    {"params": [model.bias], "weight_decay": 0.0},
+], lr=1e-3)
+print(len(optimizer.param_groups))
+```
+
+```text
+2
+```
+</Solution>
+</Exercise>

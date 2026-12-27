@@ -1,0 +1,112 @@
+import LineFit from '@/components/demos/LineFit'
+
+You now have everything needed to train a model: tensors to hold the numbers and autograd to say how to change them. This lesson puts the two together with no ready-made layers.
+
+The task is to predict exam score from hours studied, assuming the relationship is roughly a straight line:
+
+$$
+\hat{y} = w x + b
+$$
+
+Training means finding good values for the weight $w$ and the bias $b$.
+
+## See it first
+
+<LineFit />
+
+Three things to try:
+
+- Set the learning rate to 0.01 and train. It works, but slowly.
+- Set it to 0.9. The line swings back and forth before settling.
+- Set it to 1.2. Every step overshoots, and the loss explodes.
+
+## Measure how wrong you are
+
+The red gaps are errors. Square them so that signs do not cancel and big misses count more, then average. This is the **mean squared error**:
+
+$$
+L = \frac{1}{n} \sum_{i=1}^{n} (\hat{y}_i - y_i)^2
+$$
+
+## Step downhill
+
+The gradient points uphill, so move the other way. The learning rate $\eta$ sets the step size:
+
+$$
+w \leftarrow w - \eta \frac{\partial L}{\partial w}
+$$
+
+## Write it
+
+We make data from a line we know, so we can check the answer at the end.
+
+```python
+import torch
+
+torch.manual_seed(0)
+hours = torch.rand(100) * 10                           # 0 to 10 hours
+score = 5 * hours + 40 + torch.randn(100) * 3          # true line plus noise
+
+x = (hours - hours.mean()) / hours.std()               # scale the input
+
+w = torch.zeros(1, requires_grad=True)
+b = torch.zeros(1, requires_grad=True)
+lr = 0.1
+
+for step in range(200):
+    pred = w * x + b                      # 1. predict
+    loss = ((pred - score) ** 2).mean()   # 2. score
+    loss.backward()                       # 3. trace back
+    with torch.no_grad():                 # 4. update
+        w -= lr * w.grad
+        b -= lr * b.grad
+    w.grad.zero_()                        # 5. clear
+    b.grad.zero_()
+
+    if step % 50 == 0:
+        print(step, round(loss.item(), 2))
+```
+
+The first loss is in the thousands. After about 50 steps it settles a little above 7 and stays there. That remainder is the noise. A spread of 3 leaves a squared error of about $3^2 = 9$ on average, this sample happens to be a bit quieter, and no line can remove it.
+
+Now undo the scaling to read the result in the original units:
+
+```python
+slope = w / hours.std()
+intercept = b - slope * hours.mean()
+print(slope.item(), intercept.item())      # close to 5 and 40
+```
+
+## Why scale the input?
+
+With raw hours, the gradient for `w` is much larger than the gradient for `b`, so one learning rate cannot suit both. After subtracting the mean and dividing by the standard deviation, both move at a similar pace. The same reasoning is behind scaling almost every numeric input you will ever feed a network.
+
+<Note title="Why the update is inside no_grad">
+Changing `w` is not part of the model's maths, so it should not be recorded. Without `torch.no_grad()`, PyTorch stops you with an error about an in-place operation on a leaf variable.
+</Note>
+
+<Exercise>
+### Try it
+
+Remove the scaling, using `x = hours`, and run the loop again with `lr = 0.1`. What happens? Find a learning rate that works, and see how many steps it takes for the bias to reach 40.
+
+<Solution>
+At 0.1 the loss grows until it becomes `nan`. A rate near 0.01 is stable, but the bias creeps up slowly and needs around 700 steps. The scaled version was finished within about 50.
+
+```python
+w = torch.zeros(1, requires_grad=True)
+b = torch.zeros(1, requires_grad=True)
+
+for step in range(3000):
+    loss = ((w * hours + b - score) ** 2).mean()
+    loss.backward()
+    with torch.no_grad():
+        w -= 0.01 * w.grad
+        b -= 0.01 * b.grad
+    w.grad.zero_()
+    b.grad.zero_()
+
+print(w.item(), b.item())      # close to 5 and 40
+```
+</Solution>
+</Exercise>

@@ -1,0 +1,130 @@
+import { Flow } from '@/components/diagrams'
+
+Real datasets do not fit in one tensor. PyTorch splits the job in two: a **Dataset** knows how to fetch one example, and a **DataLoader** gathers examples into batches.
+
+<Flow
+  caption="The path from storage to the model. Each stage has one job."
+  steps={[
+    { name: 'Dataset', note: 'fetch example i', shape: '(3, 32, 32)' },
+    { name: 'Sampler', note: 'choose the order', shape: '[7, 2, 41, …]' },
+    { name: 'DataLoader', note: 'stack into a batch', shape: '(64, 3, 32, 32)' },
+    { name: 'Model', note: 'predict', shape: '(64, 10)', tone: 'fwd' },
+  ]}
+/>
+
+## Write a Dataset
+
+You need three methods: set up, report the length, and fetch one item.
+
+```python
+import torch
+from torch.utils.data import Dataset, DataLoader
+
+class ExamDataset(Dataset):
+    def __init__(self, hours, scores):
+        self.x = torch.as_tensor(hours, dtype=torch.float32).unsqueeze(1)
+        self.y = torch.as_tensor(scores, dtype=torch.float32).unsqueeze(1)
+
+    def __len__(self):
+        return len(self.x)
+
+    def __getitem__(self, i):
+        return self.x[i], self.y[i]
+
+data = ExamDataset(torch.rand(1000) * 10, torch.rand(1000) * 100)
+print(len(data), data[0][0].shape)
+```
+
+```text
+1000 torch.Size([1])
+```
+
+For large files, store only the paths in `__init__` and open each file in `__getitem__`. That way only the current batch is in memory. When everything is already in tensors, `TensorDataset(x, y)` saves you writing a class.
+
+## Load batches
+
+```python
+loader = DataLoader(data, batch_size=64, shuffle=True)
+
+for x, y in loader:
+    print(x.shape, y.shape)
+    break
+
+print(len(loader))
+```
+
+```text
+torch.Size([64, 1]) torch.Size([64, 1])
+16
+```
+
+There are 16 batches because 1000 / 64 is 15.6: the last batch holds the remaining 40. Pass `drop_last=True` to skip it.
+
+| Argument | Advice |
+| --- | --- |
+| `batch_size` | Start at 32 or 64. Raise it until memory is nearly full, and re-tune the learning rate. |
+| `shuffle` | `True` for training, `False` for validation and test. |
+| `num_workers` | Processes that load in parallel. Start at 0, then try 2 to 8 if the GPU sits waiting. |
+| `pin_memory` | `True` can speed up copies to an NVIDIA GPU. |
+
+<Note title="Workers on macOS and Windows">
+With `num_workers` above 0, put your training code under `if __name__ == "__main__":`. Without it the script restarts itself in every worker and crashes.
+</Note>
+
+## Split before you look
+
+Keep three sets apart: **train** to learn, **validation** to make choices, and **test** for one final measurement.
+
+```python
+from torch.utils.data import random_split
+
+g = torch.Generator().manual_seed(42)
+train, val, test = random_split(data, [0.8, 0.1, 0.1], generator=g)
+print(len(train), len(val), len(test))
+```
+
+```text
+800 100 100
+```
+
+Work out means and standard deviations from the training set only, then apply them everywhere. Using the full dataset lets the test set influence the model, which is called **leakage**, and makes your results look better than they are. For the same reason, keep related examples (photos of one patient, days of one time series) in the same split.
+
+## Built-in datasets
+
+`torchvision` can download standard datasets and apply transforms as it loads them.
+
+```python norun
+from torchvision import datasets
+from torchvision.transforms import v2
+
+transform = v2.Compose([
+    v2.ToImage(),
+    v2.ToDtype(torch.float32, scale=True),      # 0–255 becomes 0–1
+    v2.Normalize((0.2860,), (0.3530,)),
+])
+train_data = datasets.FashionMNIST("data", train=True, download=True, transform=transform)
+```
+
+<Exercise>
+### Try it
+
+Write a Dataset whose item `i` is the pair $(i, i^2)$ for 100 numbers. Load it in batches of 10 without shuffling and print the first batch of targets.
+
+<Solution>
+```python
+class Squares(Dataset):
+    def __len__(self):
+        return 100
+
+    def __getitem__(self, i):
+        return torch.tensor(i), torch.tensor(i ** 2)
+
+x, y = next(iter(DataLoader(Squares(), batch_size=10)))
+print(y)
+```
+
+```text
+tensor([ 0,  1,  4,  9, 16, 25, 36, 49, 64, 81])
+```
+</Solution>
+</Exercise>

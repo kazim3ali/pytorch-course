@@ -1,0 +1,150 @@
+import { Recurrent } from '@/components/diagrams'
+
+Text, audio and sensor readings arrive in order and in different lengths. Before a network can use text you need two steps: turn words into numbers, then combine them in order.
+
+## Words to ids
+
+Split the text into **tokens** and give each one an integer.
+
+```python
+texts = ["the film was great", "the film was dull and slow", "great cast"]
+
+vocab = {"<pad>": 0, "<unk>": 1}
+for text in texts:
+    for word in text.split():
+        vocab.setdefault(word, len(vocab))
+
+def encode(text):
+    return [vocab.get(word, vocab["<unk>"]) for word in text.split()]
+
+print(encode("the film was awful"))
+```
+
+```text
+[2, 3, 4, 1]
+```
+
+"awful" is not in the vocabulary, so it becomes `<unk>`. Large models avoid this by splitting words into smaller pieces, but the idea is the same.
+
+## Ids to vectors
+
+An id is only a name. Id 6 is not "twice" id 3. An **embedding** is a table with one learnable vector per id, and looking up an id returns its row.
+
+```python
+import torch
+from torch import nn
+
+embed = nn.Embedding(num_embeddings=len(vocab), embedding_dim=16, padding_idx=0)
+ids = torch.tensor(encode("the film was great"))
+print(embed(ids).shape)
+```
+
+```text
+torch.Size([4, 16])
+```
+
+Training moves words that behave alike closer together.
+
+## Pad to equal length
+
+A batch must be rectangular, so shorter sequences are filled up with the padding id.
+
+```python
+from torch.nn.utils.rnn import pad_sequence, pack_padded_sequence
+
+sequences = [torch.tensor(encode(t)) for t in texts]
+lengths = torch.tensor([len(s) for s in sequences])
+batch = pad_sequence(sequences, batch_first=True, padding_value=0)
+print(batch)
+print(lengths)
+```
+
+```text
+tensor([[2, 3, 4, 5, 0, 0],
+        [2, 3, 4, 6, 7, 8],
+        [5, 9, 0, 0, 0, 0]])
+tensor([4, 6, 2])
+```
+
+In a DataLoader, do this in a `collate_fn` so each batch is padded only to its own longest sequence.
+
+## Read in order
+
+A recurrent network reads one token at a time and carries a memory forward. An **LSTM** has gates that decide what to keep, what to forget and what to show, which helps it remember over longer distances than a plain RNN.
+
+<Recurrent />
+
+```python
+class Sentiment(nn.Module):
+    def __init__(self, vocab_size, dim=32, hidden=64):
+        super().__init__()
+        self.embed = nn.Embedding(vocab_size, dim, padding_idx=0)
+        self.lstm = nn.LSTM(dim, hidden, batch_first=True)
+        self.head = nn.Linear(hidden, 1)
+
+    def forward(self, ids, lengths):
+        packed = pack_padded_sequence(
+            self.embed(ids), lengths.cpu(), batch_first=True, enforce_sorted=False
+        )
+        _, (h, _) = self.lstm(packed)
+        return self.head(h[-1]).squeeze(1)      # one logit per text
+
+model = Sentiment(len(vocab))
+print(model(batch, lengths).shape)
+```
+
+```text
+torch.Size([3])
+```
+
+Packing tells the LSTM to stop at each sequence's real end. Without it, the final state of a short sentence would mostly reflect padding.
+
+<Note title="batch_first">
+Recurrent layers expect `(time, batch, features)` unless you pass `batch_first=True`. Getting this wrong often raises no error and simply trains badly.
+</Note>
+
+## Where recurrent networks fit today
+
+Because each step waits for the one before, recurrent networks cannot use a GPU fully, and details still fade over long texts. For language, transformers have largely replaced them. LSTMs remain useful for small models, short sequences and live streams where data arrives one step at a time.
+
+When training them, clip the gradients, which can grow quickly over many steps:
+
+```python
+loss = model(batch, lengths).sum()
+loss.backward()
+norm = nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+print(norm.ndim)      # a single number: the size before clipping
+```
+
+```text
+0
+```
+
+<Exercise>
+### Try it
+
+Skip the LSTM: build a classifier that averages the word vectors and ignores padding. What information does it lose?
+
+<Solution>
+```python
+class Average(nn.Module):
+    def __init__(self, vocab_size, dim=32):
+        super().__init__()
+        self.embed = nn.Embedding(vocab_size, dim, padding_idx=0)
+        self.head = nn.Linear(dim, 1)
+
+    def forward(self, ids):
+        mask = (ids != 0).unsqueeze(2)
+        total = (self.embed(ids) * mask).sum(dim=1)
+        return self.head(total / mask.sum(dim=1)).squeeze(1)
+
+print(Average(len(vocab))(batch).shape)
+```
+
+```text
+torch.Size([3])
+```
+
+It loses word order, so "dog bites man" and "man bites dog" look the same. It is still a strong and very fast baseline for sentiment.
+</Solution>
+</Exercise>

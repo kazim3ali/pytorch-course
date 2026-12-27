@@ -1,0 +1,130 @@
+import { Flow, TrainingLoop } from '@/components/diagrams'
+
+This lesson assembles everything so far into a loop you can reuse. It learns to separate two interleaved spirals, a task no straight line can solve.
+
+<TrainingLoop />
+
+## The data
+
+```python
+import copy
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset, random_split
+
+torch.manual_seed(0)
+
+def spirals(n):
+    t = torch.rand(n) * 3 * torch.pi
+    label = torch.randint(0, 2, (n,))
+    angle = t + label * torch.pi
+    points = torch.stack([t * angle.cos(), t * angle.sin()], dim=1) / 10
+    return points + torch.randn(n, 2) * 0.02, label
+
+data = TensorDataset(*spirals(2000))
+train_set, val_set = random_split(data, [1600, 400])
+train_loader = DataLoader(train_set, batch_size=64, shuffle=True)
+val_loader = DataLoader(val_set, batch_size=256)
+```
+
+## The parts
+
+```python
+device = "cuda" if torch.cuda.is_available() else "cpu"
+
+model = nn.Sequential(
+    nn.Linear(2, 64), nn.ReLU(),
+    nn.Linear(64, 64), nn.ReLU(),
+    nn.Linear(64, 2),
+).to(device)
+
+loss_fn = nn.CrossEntropyLoss()
+optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
+```
+
+## Train for one epoch
+
+An **epoch** is one pass over the training data.
+
+```python
+def train_epoch():
+    model.train()
+    total = 0.0
+    for x, y in train_loader:
+        x, y = x.to(device), y.to(device)
+        loss = loss_fn(model(x), y)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        total += loss.item() * len(x)
+    return total / len(train_loader.dataset)
+```
+
+`loss.item()` is the average over one batch. Multiplying by the batch size and dividing by the dataset size gives the true average, even when the last batch is smaller.
+
+## Evaluate
+
+```python
+@torch.inference_mode()
+def evaluate(loader):
+    model.eval()
+    total, correct = 0.0, 0
+    for x, y in loader:
+        x, y = x.to(device), y.to(device)
+        logits = model(x)
+        total += loss_fn(logits, y).item() * len(x)
+        correct += (logits.argmax(dim=1) == y).sum().item()
+    n = len(loader.dataset)
+    return total / n, correct / n
+```
+
+<Note title="Two separate switches">
+`model.eval()` changes how layers such as dropout and batch norm behave. `inference_mode()` stops gradient recording. Neither does the other's job, so evaluation needs both. Remember to switch back with `model.train()`.
+</Note>
+
+## Put it together
+
+```python
+best_loss = float("inf")
+
+for epoch in range(60):
+    train_loss = train_epoch()
+    val_loss, val_acc = evaluate(val_loader)
+
+    if val_loss < best_loss:
+        best_loss = val_loss
+        best_weights = copy.deepcopy(model.state_dict())
+
+    if epoch % 10 == 0:
+        print(f"{epoch:2d}  train {train_loss:.3f}  val {val_loss:.3f}  acc {val_acc:.1%}")
+
+model.load_state_dict(best_weights)
+print("best validation loss", round(best_loss, 3))
+```
+
+Accuracy starts not far above 50%, which is guessing, and should climb well above 90%. The exact numbers depend on your PyTorch version and hardware.
+
+We keep the weights with the lowest **validation** loss, not the last ones. The `deepcopy` matters: `state_dict()` returns references to the live weights, which would keep changing.
+
+## The pattern to remember
+
+<Flow
+  caption="One epoch. Red marks the only stage that changes the weights."
+  steps={[
+    { name: 'train()', note: 'layers in training mode' },
+    { name: 'Training batches', note: 'five steps each', tone: 'back' },
+    { name: 'eval()', note: 'layers in evaluation mode' },
+    { name: 'Validation batches', note: 'predict and score only', tone: 'fwd' },
+    { name: 'Save if best', note: 'compare validation loss' },
+  ]}
+/>
+
+<Exercise>
+### Try it
+
+Remove both `nn.ReLU()` layers and train again. What accuracy does the model reach, and why?
+
+<Solution>
+It stalls at a little over 60%, not far above guessing. Without activations, the three linear layers collapse into one, which can only draw a straight line, and no straight line separates two spirals.
+</Solution>
+</Exercise>

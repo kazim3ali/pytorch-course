@@ -1,0 +1,111 @@
+# PyTorch cheat sheet
+
+The calls you look up most. Each section links to the lesson that explains it.
+
+## Tensors
+
+[Lesson: Tensors](/lessons/tensors)
+
+```python
+torch.tensor([1., 2.])           # from data
+torch.zeros(2, 3)                # also ones, rand, randn
+torch.arange(0, 10, 2)           # 0, 2, 4, 6, 8
+torch.zeros_like(x)              # same shape, dtype, device
+torch.from_numpy(a); x.numpy()   # shares memory on the CPU
+x.shape, x.dtype, x.device
+x.float(); x.long(); x.to(device)
+x.item()                         # one element to a Python number
+```
+
+## Shapes
+
+[Lesson: Shapes and broadcasting](/lessons/shapes-and-broadcasting)
+
+```python
+x.reshape(2, -1)                 # -1 is worked out
+x.flatten(1)                     # keep the batch dimension
+x.permute(0, 3, 1, 2)            # reorder dimensions
+x.transpose(1, 2)                # swap two
+x.unsqueeze(0); x.squeeze(0)     # add or remove a size-1 dimension
+torch.cat([a, b], dim=0)         # join along an existing dimension
+torch.stack([a, b], dim=0)       # join along a new one
+a @ b                            # matrix product
+```
+
+## Gradients
+
+[Lesson: Autograd](/lessons/autograd)
+
+```python
+w = torch.randn(3, requires_grad=True)
+loss.backward()                  # fills w.grad, adding to it
+w.grad
+x.detach()                       # cut from the graph
+with torch.inference_mode(): ... # no recording
+```
+
+## Layers
+
+[Lesson: Models with nn.Module](/lessons/nn-module)
+
+| Layer | Input | Output |
+| --- | --- | --- |
+| `nn.Linear(a, b)` | `(*, a)` | `(*, b)` |
+| `nn.Conv2d(a, b, 3, padding=1)` | `(N, a, H, W)` | `(N, b, H, W)` |
+| `nn.MaxPool2d(2)` | `(N, C, H, W)` | `(N, C, H/2, W/2)` |
+| `nn.Embedding(vocab, d)` | `(*)` integers | `(*, d)` |
+| `nn.LSTM(a, h, batch_first=True)` | `(N, T, a)` | `(N, T, h)` plus states |
+| `nn.LayerNorm(d)` | `(*, d)` | Same |
+| `nn.Dropout(p)` | Any | Same |
+
+## Losses
+
+[Lesson: Activations and losses](/lessons/activations-and-losses)
+
+| Task | Loss | Target |
+| --- | --- | --- |
+| Regression | `nn.MSELoss()` | Float, same shape |
+| One of C classes | `nn.CrossEntropyLoss()` | `int64`, shape `(N,)` |
+| Yes or no, multi-label | `nn.BCEWithLogitsLoss()` | Float, same shape |
+
+## Training step
+
+[Lesson: The complete training loop](/lessons/training-loop)
+
+```python
+model.train()
+for x, y in loader:
+    x, y = x.to(device), y.to(device)
+    loss = loss_fn(model(x), y)
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+```
+
+## Evaluation
+
+```python
+model.eval()
+with torch.inference_mode():
+    for x, y in val_loader:
+        predicted = model(x.to(device)).argmax(dim=1)
+```
+
+## Save and load
+
+[Lesson: Saving and deploying](/lessons/saving-and-deploying)
+
+```python
+torch.save(model.state_dict(), "model.pt")
+model.load_state_dict(torch.load("model.pt", map_location="cpu"))
+model.eval()
+```
+
+## Handy checks
+
+```python
+sum(p.numel() for p in model.parameters() if p.requires_grad)
+torch.isfinite(x).all()
+nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+torch.manual_seed(0)
+```
